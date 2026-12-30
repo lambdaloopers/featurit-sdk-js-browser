@@ -6,8 +6,8 @@ import { FeaturitUserContext } from "./featurit-user-context";
 import { FeaturitAnalyticsService } from "./featurit-analytics-service";
 import { EventEmitter } from "events";
 import {FeaturitTrackingService} from "./featurit-tracking-service";
-import { validateHttpUrl } from "./http-url-validator";
-import { normalizeUrl } from "./url-normalizer";
+import { HttpUrlValidator } from "./http-url-validator";
+import { UrlNormalizer } from "./url-normalizer";
 
 const DEFAULT_REFRESH_INTERVAL_MINUTES = 5;
 const DEFAULT_SEND_ANALYTICS_INTERVAL_MINUTES = 1;
@@ -135,9 +135,9 @@ export class Featurit extends EventEmitter {
       refreshIntervalMinutes ?? DEFAULT_REFRESH_INTERVAL_MINUTES;
 
     this.apiClient = apiClient;
-    const customApiUrl = normalizeUrl(apiUrl);
+    const customApiUrl = UrlNormalizer.normalize(apiUrl);
     if (customApiUrl !== undefined) {
-      validateHttpUrl(customApiUrl);
+      HttpUrlValidator.validate(customApiUrl);
     }
     this.customApiBaseUrl =
       customApiUrl && `${customApiUrl}/${this.frontendApiKey}`;
