@@ -6,6 +6,8 @@ import { FeaturitUserContext } from "./featurit-user-context";
 import { FeaturitAnalyticsService } from "./featurit-analytics-service";
 import { EventEmitter } from "events";
 import {FeaturitTrackingService} from "./featurit-tracking-service";
+import { validateHttpUrl } from "./http-url-validator";
+import { normalizeUrl } from "./url-normalizer";
 
 const DEFAULT_REFRESH_INTERVAL_MINUTES = 5;
 const DEFAULT_SEND_ANALYTICS_INTERVAL_MINUTES = 1;
@@ -72,49 +74,6 @@ function resolveFetch() {
   return undefined;
 }
 
-/**
- * Trims whitespace and trailing slashes. An empty value means "not configured".
- *
- * @throws Error when the value is not an absolute http or https URL with a host.
- */
-function normalizeApiUrl(apiUrl?: string | null): string | undefined {
-  if (apiUrl === undefined || apiUrl === null) {
-    return undefined;
-  }
-
-  const normalized = apiUrl.trim().replace(/\/+$/, "");
-
-  if (normalized === "") {
-    return undefined;
-  }
-
-  if (!isAbsoluteHttpUrl(normalized)) {
-    throw new Error(
-      'The API URL must be an absolute http or https URL, e.g. "https://relay.example.com/api/v1".',
-    );
-  }
-
-  return normalized;
-}
-
-function isAbsoluteHttpUrl(value: string): boolean {
-  // new URL() accepts "https:///path" and "https:host": it takes the host from what follows.
-  if (!/^https?:\/\/[^/\\?#]/i.test(value)) {
-    return false;
-  }
-
-  try {
-    const url = new URL(value);
-
-    return (
-      (url.protocol === "http:" || url.protocol === "https:") &&
-      url.hostname !== ""
-    );
-  } catch (e) {
-    return false;
-  }
-}
-
 export class Featurit extends EventEmitter {
   private readonly tenantIdentifier: string;
   private readonly frontendApiKey: string;
@@ -176,7 +135,10 @@ export class Featurit extends EventEmitter {
       refreshIntervalMinutes ?? DEFAULT_REFRESH_INTERVAL_MINUTES;
 
     this.apiClient = apiClient;
-    const customApiUrl = normalizeApiUrl(apiUrl);
+    const customApiUrl = normalizeUrl(apiUrl);
+    if (customApiUrl !== undefined) {
+      validateHttpUrl(customApiUrl);
+    }
     this.customApiBaseUrl =
       customApiUrl && `${customApiUrl}/${this.frontendApiKey}`;
     this.featuritApiBaseUrl = `https://${this.tenantIdentifier}.featurit.com/api/v1/${this.frontendApiKey}`;
