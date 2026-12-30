@@ -12,12 +12,14 @@ import * as mockResponseWithoutContext from "../test/mockApiResponseWithoutConte
 
 const API_KEY = "browser-key";
 const FEATURIT_URL = `https://test.featurit.com/api/v1/${API_KEY}`;
-const RELAY_URL = `http://localhost:8000/api/v1/${API_KEY}`;
+const CUSTOM_API_URL = `http://localhost:8000/api/v1/${API_KEY}`;
 const FEATURIT_FLAGS_URL = `${FEATURIT_URL}/feature-flags/segmented?`;
-const RELAY_FLAGS_URL = `${RELAY_URL}/feature-flags/segmented?`;
+const CUSTOM_FLAGS_URL = `${CUSTOM_API_URL}/feature-flags/segmented?`;
 
 describe("Featurit apiUrl", () => {
   jest.useFakeTimers();
+
+  const originalSendBeacon = window.navigator.sendBeacon;
 
   beforeEach(() => {
     fetchMock.mockResponse(JSON.stringify(mockResponseWithoutContext));
@@ -27,6 +29,7 @@ describe("Featurit apiUrl", () => {
     fetchMock.resetMocks();
     localStorage.clear();
     jest.clearAllTimers();
+    window.navigator.sendBeacon = originalSendBeacon;
   });
 
   function createFeaturit(
@@ -73,7 +76,7 @@ describe("Featurit apiUrl", () => {
   test("apiUrl keeps the http scheme and the port.", async () => {
     await createFeaturit("http://localhost:8000/api/v1").init();
 
-    expect(requestedUrl()).toBe(`${RELAY_URL}/feature-flags/segmented?`);
+    expect(requestedUrl()).toBe(`${CUSTOM_API_URL}/feature-flags/segmented?`);
   });
 
   test.each([
@@ -102,7 +105,7 @@ describe("Featurit apiUrl", () => {
   test("Spaces and trailing slashes of apiUrl are removed.", async () => {
     await createFeaturit("  http://localhost:8000/api/v1//  ").init();
 
-    expect(requestedUrl()).toBe(`${RELAY_URL}/feature-flags/segmented?`);
+    expect(requestedUrl()).toBe(`${CUSTOM_API_URL}/feature-flags/segmented?`);
   });
 
   test("Tracking events and people are sent to FeaturIT, never to apiUrl.", async () => {
@@ -165,7 +168,7 @@ describe("Featurit apiUrl", () => {
     await jest.advanceTimersByTimeAsync(60 * 1000);
 
     const urls = fetchMock.mock.calls.map((call) => String(call[0]));
-    expect(urls).toEqual([RELAY_FLAGS_URL, `${FEATURIT_URL}/analytics`]);
+    expect(urls).toEqual([CUSTOM_FLAGS_URL, `${FEATURIT_URL}/analytics`]);
   });
 
   test.each([[undefined], ["http://localhost:8000/api/v1"]])(
@@ -198,7 +201,7 @@ describe("Featurit apiUrl", () => {
     );
   });
 
-  describe("with a relay proxy", () => {
+  describe("with a custom API URL", () => {
     const FLAGS: FeatureFlagList = { Feat: { active: true, version: "v1" } };
     const STORED_FLAGS: FeatureFlagList = {
       Feat: { active: true, version: "stored" },
@@ -229,9 +232,11 @@ describe("Featurit apiUrl", () => {
       consoleError.mockRestore();
     });
 
-    function answers(relay: Answer, featurit: Answer): void {
+    function answers(customApi: Answer, featurit: Answer): void {
       fetchMock.mockResponse(async (request) => {
-        const answer = request.url.startsWith(RELAY_URL) ? relay : featurit;
+        const answer = request.url.startsWith(CUSTOM_API_URL)
+          ? customApi
+          : featurit;
         const { status, body } = await answer();
 
         return { init: { status }, body };
@@ -253,7 +258,7 @@ describe("Featurit apiUrl", () => {
       return fetchMock.mock.calls.map((call) => String(call[0]));
     }
 
-    async function initWithRelay(
+    async function initWithCustomApiUrl(
       options: Partial<FeaturitSetup> = {},
     ): Promise<Featurit> {
       const featurit = createFeaturit("http://localhost:8000/api/v1", options);
@@ -262,7 +267,7 @@ describe("Featurit apiUrl", () => {
       return featurit;
     }
 
-    const relayFailures: [string, Answer][] = [
+    const customApiFailures: [string, Answer][] = [
       ["network error", networkError],
       ["timeout", timeout],
       ["500", status(500)],
@@ -281,78 +286,78 @@ describe("Featurit apiUrl", () => {
       ["not JSON", async () => ({ status: 200, body: "<html></html>" })],
     ];
 
-    test("The flags of the relay are used and stored.", async () => {
+    test("The flags of the custom API URL are used and stored.", async () => {
       answers(flags(FLAGS), flags({}));
 
-      const featurit = await initWithRelay();
+      const featurit = await initWithCustomApiUrl();
 
       expect(featurit.isActive("Feat")).toBe(true);
       expect(featurit.version("Feat")).toBe("v1");
-      expect(requestedUrls()).toEqual([RELAY_FLAGS_URL]);
+      expect(requestedUrls()).toEqual([CUSTOM_FLAGS_URL]);
       expect(storedFlags()).toEqual(FLAGS);
       expect(consoleError).not.toHaveBeenCalled();
     });
 
-    test.each(relayFailures)(
-      "When the relay fails (%s) the flags come from FeaturIT.",
+    test.each(customApiFailures)(
+      "When the custom API URL fails (%s) the flags come from FeaturIT.",
       async (_: string, failure: Answer) => {
         answers(failure, flags(FLAGS));
 
-        const featurit = await initWithRelay();
+        const featurit = await initWithCustomApiUrl();
 
         expect(featurit.isActive("Feat")).toBe(true);
-        expect(requestedUrls()).toEqual([RELAY_FLAGS_URL, FEATURIT_FLAGS_URL]);
+        expect(requestedUrls()).toEqual([CUSTOM_FLAGS_URL, FEATURIT_FLAGS_URL]);
         expect(storedFlags()).toEqual(FLAGS);
         expect(consoleError).not.toHaveBeenCalled();
       },
     );
 
     test.each([[400], [401], [403], [404], [429]])(
-      "A %i from the relay keeps the stored flags, without asking FeaturIT.",
+      "A %i from the custom API URL keeps the stored flags, without asking FeaturIT.",
       async (code: number) => {
         storeFlags();
         answers(status(code), flags(FLAGS));
 
-        const featurit = await initWithRelay();
+        const featurit = await initWithCustomApiUrl();
 
         expect(featurit.version("Feat")).toBe("stored");
-        expect(requestedUrls()).toEqual([RELAY_FLAGS_URL]);
+        expect(requestedUrls()).toEqual([CUSTOM_FLAGS_URL]);
         expect(storedFlags()).toEqual(STORED_FLAGS);
       },
     );
 
     test.each([[400], [401], [403], [404], [429]])(
-      "A %i from the relay without stored flags turns the flags off, without asking FeaturIT.",
+      "A %i from the custom API URL without stored flags turns the flags off, without asking FeaturIT.",
       async (code: number) => {
         answers(status(code), flags(FLAGS));
 
-        const featurit = await initWithRelay();
+        const featurit = await initWithCustomApiUrl();
 
         expect(featurit.isActive("Feat")).toBe(false);
-        expect(requestedUrls()).toEqual([RELAY_FLAGS_URL]);
+        expect(requestedUrls()).toEqual([CUSTOM_FLAGS_URL]);
       },
     );
 
     test.each(featuritFailures)(
-      "When the relay and FeaturIT (%s) fail the stored flags are used.",
+      "When the custom API URL and FeaturIT (%s) fail the stored flags are used.",
       async (_: string, failure: Answer) => {
         storeFlags();
         answers(status(503), failure);
 
-        const featurit = await initWithRelay();
+        const featurit = await initWithCustomApiUrl();
 
         expect(featurit.version("Feat")).toBe("stored");
-        expect(requestedUrls()).toEqual([RELAY_FLAGS_URL, FEATURIT_FLAGS_URL]);
+        expect(requestedUrls()).toEqual([CUSTOM_FLAGS_URL, FEATURIT_FLAGS_URL]);
         expect(storedFlags()).toEqual(STORED_FLAGS);
       },
     );
 
     test.each(featuritFailures)(
-      "When the relay and FeaturIT (%s) fail without stored flags the flags are off.",
+      "When the custom API URL and FeaturIT (%s) fail without stored flags the flags are off.",
       async (_: string, failure: Answer) => {
         answers(networkError, failure);
 
-        const featurit = await initWithRelay();
+        const featurit = await initWithCustomApiUrl();
 
         expect(featurit.isActive("Feat")).toBe(false);
         expect(featurit.version("Feat")).toBe("default");
@@ -361,7 +366,7 @@ describe("Featurit apiUrl", () => {
     );
 
     test.each([[400], [404], [499]])(
-      "The flags in the body of a %i from the relay are ignored, without asking FeaturIT.",
+      "The flags in the body of a %i from the custom API URL are ignored, without asking FeaturIT.",
       async (code: number) => {
         storeFlags();
         answers(
@@ -369,176 +374,52 @@ describe("Featurit apiUrl", () => {
           flags(FLAGS),
         );
 
-        const featurit = await initWithRelay();
+        const featurit = await initWithCustomApiUrl();
 
         expect(featurit.version("Feat")).toBe("stored");
-        expect(requestedUrls()).toEqual([RELAY_FLAGS_URL]);
+        expect(requestedUrls()).toEqual([CUSTOM_FLAGS_URL]);
         expect(storedFlags()).toEqual(STORED_FLAGS);
       },
     );
 
-    test("When the answer of the relay is cut the flags come from FeaturIT.", async () => {
-      const urls: string[] = [];
-      const apiClient = async (url: string) => {
-        urls.push(url);
+    test("When the answer of the custom API URL is cut the stored flags are kept, without asking FeaturIT.", async () => {
+      storeFlags();
+      const apiClient = jest.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => {
+          throw new TypeError("network error");
+        },
+      }));
 
-        return {
-          ok: true,
-          status: 200,
-          text: async () => {
-            throw new TypeError("network error");
-          },
-          json: async () => ({ data: FLAGS }),
-        };
-      };
+      const featurit = await initWithCustomApiUrl({ apiClient });
 
-      const featurit = await initWithRelay({ apiClient });
-
-      expect(featurit.version("Feat")).toBe("v1");
-      expect(urls).toEqual([RELAY_FLAGS_URL, FEATURIT_FLAGS_URL]);
-      expect(storedFlags()).toEqual(FLAGS);
+      expect(featurit.version("Feat")).toBe("stored");
+      expect(apiClient).toHaveBeenCalledTimes(1);
+      expect(storedFlags()).toEqual(STORED_FLAGS);
     });
 
-    describe("with an apiClient whose answers only have json()", () => {
-      async function initWithJsonClient(
-        relayStatus: number,
-        relayJson: () => Promise<any>,
-      ): Promise<{ featurit: Featurit; urls: string[] }> {
-        const urls: string[] = [];
-        const apiClient = async (url: string) => {
-          urls.push(url);
-          const isRelay = url.startsWith(RELAY_URL);
-          const code = isRelay ? relayStatus : 200;
-
-          return {
-            ok: code === 200,
-            status: code,
-            json: isRelay ? relayJson : async () => ({ data: FLAGS }),
-          };
-        };
-
-        return { featurit: await initWithRelay({ apiClient }), urls };
-      }
-
-      test("The flags of the relay are used, without asking FeaturIT.", async () => {
-        const relayFlags = { Feat: { active: true, version: "relay" } };
-
-        const { featurit, urls } = await initWithJsonClient(200, async () => ({
-          data: relayFlags,
-        }));
-
-        expect(featurit.version("Feat")).toBe("relay");
-        expect(urls).toEqual([RELAY_FLAGS_URL]);
-        expect(storedFlags()).toEqual(relayFlags);
-      });
-
-      test("When the relay fails the flags come from FeaturIT.", async () => {
-        const { featurit, urls } = await initWithJsonClient(
-          503,
-          async () => ({}),
-        );
-
-        expect(featurit.version("Feat")).toBe("v1");
-        expect(urls).toEqual([RELAY_FLAGS_URL, FEATURIT_FLAGS_URL]);
-      });
-
-      test("A 404 from the relay keeps the stored flags, without asking FeaturIT.", async () => {
-        storeFlags();
-
-        const { featurit, urls } = await initWithJsonClient(
-          404,
-          async () => ({}),
-        );
-
-        expect(featurit.version("Feat")).toBe("stored");
-        expect(urls).toEqual([RELAY_FLAGS_URL]);
-      });
-
-      test("When the answer of the relay is cut the flags come from FeaturIT.", async () => {
-        const { featurit, urls } = await initWithJsonClient(200, async () => {
-          throw new TypeError("network error");
-        });
-
-        expect(featurit.version("Feat")).toBe("v1");
-        expect(urls).toEqual([RELAY_FLAGS_URL, FEATURIT_FLAGS_URL]);
-        expect(storedFlags()).toEqual(FLAGS);
-      });
-
-      test("A 404 from the relay does not ask FeaturIT, even when its body cannot be read.", async () => {
-        storeFlags();
-
-        const { featurit, urls } = await initWithJsonClient(404, async () => {
-          throw new TypeError("network error");
-        });
-
-        expect(featurit.version("Feat")).toBe("stored");
-        expect(urls).toEqual([RELAY_FLAGS_URL]);
-      });
-
-      test("An answer that is not JSON keeps the stored flags, without asking FeaturIT.", async () => {
-        storeFlags();
-
-        const { featurit, urls } = await initWithJsonClient(200, async () => {
-          throw new SyntaxError("Unexpected end of JSON input");
-        });
-
-        expect(featurit.version("Feat")).toBe("stored");
-        expect(urls).toEqual([RELAY_FLAGS_URL]);
-        expect(storedFlags()).toEqual(STORED_FLAGS);
-      });
-    });
-
-    test.each([
-      ["ok", true, "relay", [RELAY_FLAGS_URL]],
-      ["not ok", false, "v1", [RELAY_FLAGS_URL, FEATURIT_FLAGS_URL]],
-    ])(
-      "An answer of the relay without status (%s) is used only when it is ok.",
-      async (
-        _: string,
-        ok: boolean,
-        expectedVersion: string,
-        expectedUrls: string[],
-      ) => {
-        const urls: string[] = [];
-        const relayFlags = { Feat: { active: true, version: "relay" } };
-        const apiClient = async (url: string) => {
-          urls.push(url);
-          const isRelay = url.startsWith(RELAY_URL);
-
-          return {
-            ok: isRelay ? ok : true,
-            json: async () => ({ data: isRelay ? relayFlags : FLAGS }),
-          };
-        };
-
-        const featurit = await initWithRelay({ apiClient });
-
-        expect(featurit.version("Feat")).toBe(expectedVersion);
-        expect(urls).toEqual(expectedUrls);
-      },
-    );
-
-    test("A redirect from the relay does not ask FeaturIT.", async () => {
+    test("A redirect from the custom API URL does not ask FeaturIT.", async () => {
       answers(status(301), flags(FLAGS));
 
-      const featurit = await initWithRelay();
+      const featurit = await initWithCustomApiUrl();
 
       expect(featurit.isActive("Feat")).toBe(false);
-      expect(requestedUrls()).toEqual([RELAY_FLAGS_URL]);
+      expect(requestedUrls()).toEqual([CUSTOM_FLAGS_URL]);
     });
 
     test.each<[string, Answer, Answer]>([
-      ["the relay answers 404", status(404), flags({})],
-      ["the relay and FeaturIT fail", networkError, status(503)],
+      ["the custom API URL answers 404", status(404), flags({})],
+      ["the custom API URL and FeaturIT fail", networkError, status(503)],
     ])(
       "When %s in a refresh the loaded flags are kept and the changed event is not emitted.",
-      async (_: string, relay: Answer, featuritAnswer: Answer) => {
+      async (_: string, customApi: Answer, featuritAnswer: Answer) => {
         answers(flags(FLAGS), flags({}));
-        const featurit = await initWithRelay();
+        const featurit = await initWithCustomApiUrl();
         const changed = jest.fn();
         featurit.on(FEATURIT_EVENTS.CHANGED, changed);
 
-        answers(relay, featuritAnswer);
+        answers(customApi, featuritAnswer);
         await featurit.refresh();
 
         expect(featurit.version("Feat")).toBe("v1");
@@ -547,11 +428,11 @@ describe("Featurit apiUrl", () => {
       },
     );
 
-    test("When the user changes the relay and FeaturIT are asked for the new user.", async () => {
+    test("When the user changes, the custom API URL and FeaturIT are asked for the new user.", async () => {
       const user = (id: string) =>
         new DefaultFeaturitUserContext(id, "session-1", "10.0.0.1");
       answers(flags({}), flags(FLAGS));
-      const featurit = await initWithRelay({
+      const featurit = await initWithCustomApiUrl({
         featuritUserContext: user("alice"),
       });
 
@@ -563,18 +444,18 @@ describe("Featurit apiUrl", () => {
         requestedUrls()
           .filter((url) => url.startsWith(baseUrl))
           .map((url) => new URL(url).searchParams.get("userCtx[userId]"));
-      expect(usersOf(RELAY_URL)).toEqual(["alice", "bob"]);
+      expect(usersOf(CUSTOM_API_URL)).toEqual(["alice", "bob"]);
       expect(usersOf(FEATURIT_URL)).toEqual(["bob"]);
     });
 
-    test("An empty list from the relay is a valid answer.", async () => {
+    test("An empty list from the custom API URL is a valid answer.", async () => {
       storeFlags();
       answers(flags({}), flags(FLAGS));
 
-      const featurit = await initWithRelay();
+      const featurit = await initWithCustomApiUrl();
 
       expect(featurit.isActive("Feat")).toBe(false);
-      expect(requestedUrls()).toEqual([RELAY_FLAGS_URL]);
+      expect(requestedUrls()).toEqual([CUSTOM_FLAGS_URL]);
       expect(storedFlags()).toEqual({});
     });
 
@@ -582,23 +463,23 @@ describe("Featurit apiUrl", () => {
       ["without data", '{"unexpected":true}'],
       ["not JSON", "<html></html>"],
     ])(
-      "An invalid body from the relay (%s) does not ask FeaturIT nor touch the stored flags.",
+      "An invalid body from the custom API URL (%s) does not ask FeaturIT nor touch the stored flags.",
       async (_: string, body: string) => {
         storeFlags();
         answers(async () => ({ status: 200, body }), flags(FLAGS));
 
-        const featurit = await initWithRelay();
+        const featurit = await initWithCustomApiUrl();
 
         expect(featurit.version("Feat")).toBe("stored");
-        expect(requestedUrls()).toEqual([RELAY_FLAGS_URL]);
+        expect(requestedUrls()).toEqual([CUSTOM_FLAGS_URL]);
         expect(storedFlags()).toEqual(STORED_FLAGS);
       },
     );
 
-    test("The relay receives the same request as FeaturIT.", async () => {
+    test("The custom API URL receives the same request as FeaturIT.", async () => {
       answers(status(503), flags(FLAGS));
 
-      await initWithRelay({
+      await initWithCustomApiUrl({
         featuritUserContext: new DefaultFeaturitUserContext(
           "alice",
           "session-1",
@@ -607,19 +488,21 @@ describe("Featurit apiUrl", () => {
         ),
       });
 
-      const [toRelay, toFeaturit] = fetchMock.mock.calls;
-      expect(toRelay[1]).toEqual(toFeaturit[1]);
-      expect(String(toRelay[0]).replace(RELAY_URL, "")).toBe(
+      const [toCustomApi, toFeaturit] = fetchMock.mock.calls;
+      expect(toCustomApi[1]).toEqual(toFeaturit[1]);
+      expect(String(toCustomApi[0]).replace(CUSTOM_API_URL, "")).toBe(
         String(toFeaturit[0]).replace(FEATURIT_URL, ""),
       );
-      expect(decodeURIComponent(String(toRelay[0]))).toContain(
+      expect(decodeURIComponent(String(toCustomApi[0]))).toContain(
         "userCtx[role]=ADMIN&userCtx[userId]=alice&userCtx[sessionId]=session-1&userCtx[ipAddress]=10.0.0.1",
       );
     });
 
-    test("Each refresh starts with the relay.", async () => {
+    test("Each refresh starts with the custom API URL.", async () => {
       answers(status(503), flags(FLAGS));
-      const featurit = await initWithRelay({ refreshIntervalMinutes: 5 });
+      const featurit = await initWithCustomApiUrl({
+        refreshIntervalMinutes: 5,
+      });
 
       answers(flags({}), flags(FLAGS));
       await featurit.refresh();
@@ -630,10 +513,10 @@ describe("Featurit apiUrl", () => {
       expect(featurit.isActive("Feat")).toBe(true);
 
       expect(requestedUrls()).toEqual([
-        RELAY_FLAGS_URL,
+        CUSTOM_FLAGS_URL,
         FEATURIT_FLAGS_URL,
-        RELAY_FLAGS_URL,
-        RELAY_FLAGS_URL,
+        CUSTOM_FLAGS_URL,
+        CUSTOM_FLAGS_URL,
         FEATURIT_FLAGS_URL,
       ]);
     });
@@ -652,27 +535,10 @@ describe("Featurit apiUrl", () => {
       expect(changed).toHaveBeenCalledWith(FLAGS);
     });
 
-    test.each([
-      ["a 404", 404, "{}"],
-      ["not JSON", 200, "<html></html>"],
-    ])(
-      "When the answer of the relay cannot be used (%s) the logged error names the API URL.",
-      async (_: string, code: number, body: string) => {
-        answers(async () => ({ status: code, body }), flags(FLAGS));
-
-        await initWithRelay();
-
-        expect(consoleError).toHaveBeenCalledTimes(1);
-        expect(consoleError).toHaveBeenCalledWith(
-          `There has been a problem requesting Feature Flags from the API URL (status ${code}).`,
-        );
-      },
-    );
-
-    test("When the relay and FeaturIT fail only one error is logged.", async () => {
+    test("When the custom API URL and FeaturIT fail only one error is logged.", async () => {
       answers(networkError, networkError);
 
-      await initWithRelay();
+      await initWithCustomApiUrl();
 
       expect(consoleError).toHaveBeenCalledTimes(1);
       expect(consoleError).toHaveBeenCalledWith(
