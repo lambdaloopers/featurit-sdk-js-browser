@@ -6,6 +6,8 @@ import { FeaturitUserContext } from "./featurit-user-context";
 import { FeaturitAnalyticsService } from "./featurit-analytics-service";
 import { EventEmitter } from "events";
 import {FeaturitTrackingService} from "./featurit-tracking-service";
+import { HttpUrlValidator } from "./http-url-validator";
+import { UrlNormalizer } from "./url-normalizer";
 
 const DEFAULT_REFRESH_INTERVAL_MINUTES = 5;
 const DEFAULT_SEND_ANALYTICS_INTERVAL_MINUTES = 1;
@@ -25,6 +27,15 @@ export const FEATURIT_EVENTS = {
 export interface FeaturitSetup {
   tenantIdentifier: string;
   frontendApiKey: string;
+  /**
+   * Optional. Base URL the SDK asks for the flags, including the API version path
+   * (e.g. a relay proxy: "https://relay.example.com/api/v1"). The API key is appended by the SDK.
+   * When it fails with a network error, a timeout or a 5xx, the SDK asks FeaturIT.
+   * Analytics and tracking always go to FeaturIT.
+   * When omitted or empty, the SDK asks FeaturIT only.
+   * Must be an absolute http or https URL with a host; otherwise the constructor throws an Error.
+   */
+  apiUrl?: string;
   enableAnalytics?: boolean;
   enableTracking?: boolean;
   sendBrowserInfo?: boolean;
@@ -75,7 +86,10 @@ export class Featurit extends EventEmitter {
   private readonly storage: FeaturitStorage;
 
   private readonly apiClient: any;
-  private readonly apiBaseUrl: string;
+  /** FeaturIT URL of the tenant. Analytics and tracking always use it. */
+  private readonly featuritApiBaseUrl: string;
+  /** Configured API URL (e.g. a relay proxy), or undefined when there is none. Only the flags use it. */
+  private readonly customApiBaseUrl: string | undefined;
 
   private readonly refreshIntervalMinutes: number;
   private readonly sendAnalyticsIntervalMinutes: number;
@@ -94,6 +108,7 @@ export class Featurit extends EventEmitter {
   constructor({
     tenantIdentifier,
     frontendApiKey,
+    apiUrl,
     enableAnalytics = false,
     enableTracking = false,
     sendBrowserInfo = false,
@@ -120,7 +135,13 @@ export class Featurit extends EventEmitter {
       refreshIntervalMinutes ?? DEFAULT_REFRESH_INTERVAL_MINUTES;
 
     this.apiClient = apiClient;
-    this.apiBaseUrl = `https://${this.tenantIdentifier}.featurit.com/api/v1/${this.frontendApiKey}`;
+    const customApiUrl = UrlNormalizer.normalize(apiUrl);
+    if (customApiUrl !== undefined) {
+      HttpUrlValidator.validate(customApiUrl);
+    }
+    this.customApiBaseUrl =
+      customApiUrl && `${customApiUrl}/${this.frontendApiKey}`;
+    this.featuritApiBaseUrl = `https://${this.tenantIdentifier}.featurit.com/api/v1/${this.frontendApiKey}`;
 
     this.isAnalyticsEnabled = enableAnalytics ?? false;
     this.sendAnalyticsIntervalMinutes =
@@ -130,7 +151,7 @@ export class Featurit extends EventEmitter {
       this.storage,
       this.apiClient,
       this.sendAnalyticsIntervalMinutes,
-      this.apiBaseUrl,
+      this.featuritApiBaseUrl,
     );
 
     this.isTrackingEnabled = enableTracking ?? false;
@@ -140,7 +161,7 @@ export class Featurit extends EventEmitter {
       this.storage,
       this.apiClient,
       this.sendTrackingIntervalMinutes,
-      this.apiBaseUrl,
+      this.featuritApiBaseUrl,
       sendBrowserInfo,
     );
 
@@ -254,25 +275,10 @@ export class Featurit extends EventEmitter {
   }
 
   private async getFeatureFlagsFromAPI(): Promise<void> {
-    const contextAsQueryParams: string = this.contextAsQueryParams();
-    const apiUrl = `${this.apiBaseUrl}/feature-flags/segmented?${contextAsQueryParams}`;
+    const path = `/feature-flags/segmented?${this.contextAsQueryParams()}`;
 
     try {
-      const response = await this.apiClient(apiUrl, {
-        method: "GET",
-        cache: "no-cache",
-        headers: {
-          "User-Agent": "FeaturIT",
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-      });
-
-      if (!response.ok) {
-        throw new Error("Server Error");
-      }
-
-      const data = await response.json();
+      const data = await this.requestFeatureFlags(path);
 
       if (
         JSON.stringify(Object.fromEntries(this.featureFlags)) ==
@@ -297,9 +303,56 @@ export class Featurit extends EventEmitter {
       this.emit(FEATURIT_EVENTS.CHANGED, featureFlags);
     } catch (error: any) {
       console.error(
-        "There has been a problem requesting Feature Flags from the FeaturIT API.",
+        "There has been a problem requesting the Feature Flags.",
+        error,
       );
     }
+  }
+
+  /**
+   * Asks the configured API URL for the flags, or FeaturIT when there is none.
+   * When the configured API URL fails with a network error, a timeout or a 5xx, asks FeaturIT.
+   */
+  private async requestFeatureFlags(path: string): Promise<any> {
+    const apiBaseUrl = this.customApiBaseUrl ?? this.featuritApiBaseUrl;
+    let response: any;
+
+    try {
+      response = await this.get(`${apiBaseUrl}${path}`);
+
+      if (response.status >= 500) {
+        throw new Error(`Server Error (${response.status})`);
+      }
+    } catch (error: any) {
+      if (this.customApiBaseUrl === undefined) {
+        throw error;
+      }
+
+      console.warn(
+        "The API URL failed. Asking FeaturIT for the Feature Flags.",
+        error,
+      );
+
+      response = await this.get(`${this.featuritApiBaseUrl}${path}`);
+    }
+
+    if (!response.ok) {
+      throw new Error(`Server Error (${response.status})`);
+    }
+
+    return response.json();
+  }
+
+  private async get(url: string): Promise<any> {
+    return this.apiClient(url, {
+      method: "GET",
+      cache: "no-cache",
+      headers: {
+        "User-Agent": "FeaturIT",
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+    });
   }
 
   private getFeatureFlagsFromStorage() {

@@ -193,6 +193,52 @@ featurit.track("my-event-name", {
 featurit.flush();
 ```
 
+### Custom API URL (Relay Proxy)
+
+By default the SDK gets the flags from `https://my-tenant-subdomain.featurit.com/api/v1`.
+If you run a relay proxy, the SDK can get the flags from it and fall back to FeaturIT when the relay fails.
+The URL must include the API version path; the SDK appends the frontend API key and the endpoint.
+
+```javascript
+const featurit = new Featurit({
+  tenantIdentifier: "my-tenant-subdomain",
+  frontendApiKey: "my-frontend-api-key",
+  apiUrl: "https://relay.example.com/api/v1",
+});
+
+// Flags: https://relay.example.com/api/v1/my-frontend-api-key/feature-flags/segmented,
+// then FeaturIT if the relay fails.
+```
+
+- The SDK always asks the API URL first.
+- A network error, a timeout or a `5xx` from the API URL: the SDK asks FeaturIT.
+- A `4xx` from the API URL: the SDK keeps the last flags it stored, without asking FeaturIT. Check the frontend API key, and that the URL includes the API version path.
+- When the API URL does not answer, each refresh waits for the timeout of the browser before asking FeaturIT.
+- Analytics and tracking always go to FeaturIT, never to the API URL.
+
+If `apiUrl` is not set, or is an empty string, the SDK asks FeaturIT only.
+The tenant identifier is still required with an API URL: FeaturIT is the fallback, and analytics and tracking use it.
+
+The API URL must be an absolute `http` or `https` URL with a host, without credentials, a query or a fragment; otherwise the constructor throws an `Error`.
+
+To limit how long the SDK waits for an answer, pass your own `apiClient` with a timeout:
+
+```javascript
+const featurit = new Featurit({
+  tenantIdentifier: "my-tenant-subdomain",
+  frontendApiKey: "my-frontend-api-key",
+  apiUrl: "https://relay.example.com/api/v1",
+  // Milliseconds. Choose the value that fits your application.
+  apiClient: (url, options) =>
+    fetch(url, { ...options, signal: AbortSignal.timeout(2000) }),
+});
+```
+
+The timeout applies to every request that the SDK makes with `apiClient`, also to FeaturIT.
+
+Use `https://` in production: browsers block `http://` requests from `https://` pages (mixed content).
+The relay must allow CORS requests from your site, because they are sent from the browser.
+
 ### Authors
 
 FeaturIT
