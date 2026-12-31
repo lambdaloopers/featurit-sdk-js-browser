@@ -195,9 +195,13 @@ describe("Featurit apiUrl", () => {
     ["missing host", "https:///api/v1"],
     ["missing slashes", "https:relay.example.com/api/v1"],
     ["only one slash", "https:/relay.example.com/api/v1"],
+    ["query", "https://relay.example.com/api/v1?x=1"],
+    ["fragment", "https://relay.example.com/api/v1#x"],
+    ["user", "https://user@relay.example.com/api/v1"],
+    ["password", "https://:pass@relay.example.com/api/v1"],
   ])("An invalid apiUrl (%s) throws an error.", (_: string, apiUrl: string) => {
     expect(() => createFeaturit(apiUrl)).toThrow(
-      "The API URL must be an absolute http or https URL",
+      "The API URL must be an absolute http or https URL without credentials, a query or a fragment",
     );
   });
 
@@ -223,13 +227,16 @@ describe("Featurit apiUrl", () => {
     };
 
     let consoleError: jest.SpyInstance;
+    let consoleWarn: jest.SpyInstance;
 
     beforeEach(() => {
       consoleError = jest.spyOn(console, "error").mockImplementation(() => {});
+      consoleWarn = jest.spyOn(console, "warn").mockImplementation(() => {});
     });
 
     afterEach(() => {
       consoleError.mockRestore();
+      consoleWarn.mockRestore();
     });
 
     function answers(customApi: Answer, featurit: Answer): void {
@@ -535,6 +542,43 @@ describe("Featurit apiUrl", () => {
       expect(changed).toHaveBeenCalledWith(FLAGS);
     });
 
+    test.each(customApiFailures)(
+      "When the custom API URL fails (%s) a warning with the cause is logged.",
+      async (_: string, failure: Answer) => {
+        answers(failure, flags(FLAGS));
+
+        await initWithCustomApiUrl();
+
+        expect(consoleWarn).toHaveBeenCalledTimes(1);
+        expect(consoleWarn).toHaveBeenCalledWith(
+          "The API URL failed. Asking FeaturIT for the Feature Flags.",
+          expect.objectContaining({ message: expect.any(String) }),
+        );
+      },
+    );
+
+    test.each<[string, Answer]>([
+      ["200", flags(FLAGS)],
+      ["404", status(404)],
+    ])(
+      "When the custom API URL answers %s no warning is logged.",
+      async (_: string, customApi: Answer) => {
+        answers(customApi, flags(FLAGS));
+
+        await initWithCustomApiUrl();
+
+        expect(consoleWarn).not.toHaveBeenCalled();
+      },
+    );
+
+    test("Without apiUrl no warning is logged when FeaturIT fails.", async () => {
+      answers(flags(FLAGS), networkError);
+
+      await createFeaturit().init();
+
+      expect(consoleWarn).not.toHaveBeenCalled();
+    });
+
     test("When the custom API URL and FeaturIT fail only one error is logged.", async () => {
       answers(networkError, networkError);
 
@@ -542,9 +586,25 @@ describe("Featurit apiUrl", () => {
 
       expect(consoleError).toHaveBeenCalledTimes(1);
       expect(consoleError).toHaveBeenCalledWith(
-        "There has been a problem requesting Feature Flags from the FeaturIT API.",
+        "There has been a problem requesting the Feature Flags.",
+        expect.objectContaining({ message: "Failed to fetch" }),
       );
     });
+
+    test.each([[401], [404]])(
+      "A %i from the custom API URL logs an error with the status.",
+      async (code: number) => {
+        answers(status(code), flags(FLAGS));
+
+        await initWithCustomApiUrl();
+
+        expect(consoleError).toHaveBeenCalledTimes(1);
+        expect(consoleError).toHaveBeenCalledWith(
+          "There has been a problem requesting the Feature Flags.",
+          expect.objectContaining({ message: `Server Error (${code})` }),
+        );
+      },
+    );
 
     test("Without apiUrl the request is sent as soon as init is called.", async () => {
       const init = createFeaturit().init();

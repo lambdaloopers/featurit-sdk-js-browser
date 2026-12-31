@@ -303,7 +303,8 @@ export class Featurit extends EventEmitter {
       this.emit(FEATURIT_EVENTS.CHANGED, featureFlags);
     } catch (error: any) {
       console.error(
-        "There has been a problem requesting Feature Flags from the FeaturIT API.",
+        "There has been a problem requesting the Feature Flags.",
+        error,
       );
     }
   }
@@ -320,18 +321,23 @@ export class Featurit extends EventEmitter {
       response = await this.get(`${apiBaseUrl}${path}`);
 
       if (response.status >= 500) {
-        throw new Error("Server Error");
+        throw new Error(`Server Error (${response.status})`);
       }
     } catch (error: any) {
       if (this.customApiBaseUrl === undefined) {
         throw error;
       }
 
+      console.warn(
+        "The API URL failed. Asking FeaturIT for the Feature Flags.",
+        error,
+      );
+
       response = await this.get(`${this.featuritApiBaseUrl}${path}`);
     }
 
     if (!response.ok) {
-      throw new Error("Server Error");
+      throw new Error(`Server Error (${response.status})`);
     }
 
     return response.json();

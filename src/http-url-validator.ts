@@ -1,18 +1,23 @@
 export class HttpUrlValidator {
   /**
-   * @throws Error when the value is not an absolute http or https URL with a host.
+   * @throws Error when the value is not an absolute http or https URL with a host,
+   * or has credentials, a query or a fragment.
    */
   static validate(url: string): void {
-    if (!HttpUrlValidator.isAbsoluteHttpUrl(url)) {
+    if (!HttpUrlValidator.isValid(url)) {
       throw new Error(
-        'The API URL must be an absolute http or https URL, e.g. "https://relay.example.com/api/v1".',
+        'The API URL must be an absolute http or https URL without credentials, a query or a fragment, e.g. "https://relay.example.com/api/v1".',
       );
     }
   }
 
-  private static isAbsoluteHttpUrl(value: string): boolean {
+  private static isValid(value: string): boolean {
     // new URL() accepts "https:///path" and "https:host": it takes the host from what follows.
     if (!/^https?:\/\/[^/\\?#]/i.test(value)) {
+      return false;
+    }
+
+    if (/[?#]/.test(value)) {
       return false;
     }
 
@@ -21,7 +26,9 @@ export class HttpUrlValidator {
 
       return (
         (url.protocol === "http:" || url.protocol === "https:") &&
-        url.hostname !== ""
+        url.hostname !== "" &&
+        url.username === "" &&
+        url.password === ""
       );
     } catch (e) {
       return false;
